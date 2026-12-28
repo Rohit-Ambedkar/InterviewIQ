@@ -16,12 +16,19 @@ const generateToken = (userId) => {
 // USER REGISTER
 const registerUser = async (req, res) => {
   try {
-    const { name, email, password } = req.body;
+    const {
+      name,
+      email,
+      phone,
+      password,
+      education,
+      targetJobRole,
+    } = req.body;
 
     if (!name || !email || !password) {
       return res.status(400).json({
         success: false,
-        message: "All fields are required",
+        message: "Name, email and password are required",
       });
     }
 
@@ -32,8 +39,10 @@ const registerUser = async (req, res) => {
       });
     }
 
+    const normalizedEmail = email.trim().toLowerCase();
+
     const existingUser = await User.findOne({
-      email: email.toLowerCase(),
+      email: normalizedEmail,
     });
 
     if (existingUser) {
@@ -46,9 +55,12 @@ const registerUser = async (req, res) => {
     const hashedPassword = await bcrypt.hash(password, 10);
 
     const user = await User.create({
-      name,
-      email: email.toLowerCase(),
+      name: name.trim(),
+      email: normalizedEmail,
+      phone: phone || "",
       password: hashedPassword,
+      education: education || "",
+      targetJobRole: targetJobRole || "",
     });
 
     const token = generateToken(user._id);
@@ -61,6 +73,9 @@ const registerUser = async (req, res) => {
         id: user._id,
         name: user.name,
         email: user.email,
+        phone: user.phone,
+        education: user.education,
+        targetJobRole: user.targetJobRole,
         role: user.role,
       },
     });

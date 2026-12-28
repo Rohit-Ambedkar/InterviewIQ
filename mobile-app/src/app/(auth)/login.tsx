@@ -9,25 +9,72 @@ import {
   Platform,
   ScrollView,
   Alert,
+  ActivityIndicator,
 } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { router } from "expo-router";
+import * as SecureStore from "expo-secure-store";
+import API from "@/services/api";
+import axios from "axios";
 
 export default function LoginScreen() {
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [showPassword, setShowPassword] = useState(false);
+  const [loading, setLoading] = useState(false);
 
-  const handleLogin = () => {
+  const handleLogin = async () => {
     if (!email.trim() || !password) {
       Alert.alert("Missing Details", "Please enter email and password.");
       return;
     }
 
-    Alert.alert(
-      "Login UI Ready",
-      "Login API integration will be added in the next step."
-    );
+    const emailRegex = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+
+    if (!emailRegex.test(email.trim())) {
+      Alert.alert("Invalid Email", "Please enter a valid email address.");
+      return;
+    }
+
+    try {
+      setLoading(true);
+
+      const response = await API.post("/auth/login", {
+        email: email.trim().toLowerCase(),
+        password,
+      });
+
+      const { token, user } = response.data;
+
+      if (!token || !user) {
+        Alert.alert("Login Failed", "Invalid response from server.");
+        return;
+      }
+
+      await SecureStore.setItemAsync("token", token);
+      await SecureStore.setItemAsync("user", JSON.stringify(user));
+
+      Alert.alert("Welcome!", `Login successful. Welcome ${user.name}!`, [
+        {
+          text: "Continue",
+          onPress: () => router.replace("/(tabs)/home"),
+        },
+      ]);
+    } catch (error: unknown) {
+      if (axios.isAxiosError(error)) {
+        const message =
+          error.response?.data?.message ||
+          (error.code === "ECONNABORTED"
+            ? "Server response timed out. Please try again."
+            : "Unable to connect to server. Check your connection.");
+
+        Alert.alert("Login Failed", message);
+      } else {
+        Alert.alert("Error", "Something went wrong. Please try again.");
+      }
+    } finally {
+      setLoading(false);
+    }
   };
 
   return (
@@ -67,6 +114,7 @@ export default function LoginScreen() {
               placeholderTextColor="#94A3B8"
               keyboardType="email-address"
               autoCapitalize="none"
+              autoCorrect={false}
               value={email}
               onChangeText={setEmail}
             />
@@ -100,11 +148,16 @@ export default function LoginScreen() {
             </TouchableOpacity>
 
             <TouchableOpacity
-              style={styles.loginButton}
+              style={[styles.loginButton, loading && styles.disabledButton]}
               onPress={handleLogin}
+              disabled={loading}
               activeOpacity={0.8}
             >
-              <Text style={styles.loginButtonText}>Login</Text>
+              {loading ? (
+                <ActivityIndicator color="#FFFFFF" />
+              ) : (
+                <Text style={styles.loginButtonText}>Login</Text>
+              )}
             </TouchableOpacity>
 
             <View style={styles.registerContainer}>
@@ -239,6 +292,9 @@ const styles = StyleSheet.create({
     borderRadius: 11,
     alignItems: "center",
     justifyContent: "center",
+  },
+  disabledButton: {
+    opacity: 0.7,
   },
   loginButtonText: {
     color: "#FFFFFF",
