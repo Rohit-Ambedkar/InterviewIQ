@@ -1,5 +1,6 @@
-import React, { useState, useEffect } from "react";
+import React, { useState, useRef, useEffect } from "react";
 import { useLocalSearchParams } from "expo-router";
+
 import {
   View,
   Text,
@@ -7,17 +8,19 @@ import {
   TouchableOpacity,
   SafeAreaView,
   ScrollView,
+  Alert,
 } from "react-native";
 
-import { CameraView, useCameraPermissions } from "expo-camera";
-import * as Speech from "expo-speech";
-
 import {
-  useAudioRecorder,
-  RecordingPresets,
-  AudioModule,
-  setAudioModeAsync,
-} from "expo-audio";
+  CameraView,
+  useCameraPermissions,
+  useMicrophonePermissions,
+} from "expo-camera";
+
+import * as Speech from "expo-speech";
+import * as FileSystem from "expo-file-system/legacy";
+
+import AIAvatar3D from "../../components/AIAvatar3D";
 
 export default function InterviewScreen() {
   const {
@@ -34,26 +37,32 @@ export default function InterviewScreen() {
     interviewer: string;
   }>();
 
+  const [cameraPermission, requestCameraPermission] =
+    useCameraPermissions();
+
+  const [micPermission, requestMicPermission] =
+    useMicrophonePermissions();
+
+  const cameraRef = useRef<CameraView>(null);
+
+  const recordingPromiseRef =
+    useRef<Promise<{ uri: string } | undefined> | null>(null);
+
+  const recordingStartedRef = useRef(false);
+
+  const [interviewStarted, setInterviewStarted] = useState(false);
+  const [isRecording, setIsRecording] = useState(false);
+  const [isSpeaking, setIsSpeaking] = useState(false);
+  const [isEnding, setIsEnding] = useState(false);
+  const [recordingUri, setRecordingUri] = useState<string | null>(null);
+
   const interviewerName =
     interviewer === "female"
       ? "Female AI Interviewer"
       : "Male AI Interviewer";
 
-  const interviewerEmoji =
-    interviewer === "female" ? "👩🏻‍💼" : "👨🏻‍💼";
-
-  const [permission, requestPermission] = useCameraPermissions();
-
-  const [cameraOn, setCameraOn] = useState(true);
-  const [micOn, setMicOn] = useState(true);
-  const [isRecording, setIsRecording] = useState(false);
-  const [recordedUri, setRecordedUri] = useState<string | null>(null);
-
-  const [question] = useState(
-    "Hello! Welcome to InterviewiQ. Please introduce yourself."
-  );
-
-  const audioRecorder = useAudioRecorder(RecordingPresets.HIGH_QUALITY);
+  const question =
+    "Hello! Welcome to InterviewiQ. Please introduce yourself.";
 
   useEffect(() => {
     return () => {
@@ -61,102 +70,207 @@ export default function InterviewScreen() {
     };
   }, []);
 
-  const speakQuestion = () => {
-    Speech.stop();
-
-    Speech.speak(question, {
-      language: "en-US",
-      rate: 0.9,
-      pitch: interviewer === "female" ? 1.15 : 0.9,
-    });
-  };
-
-  const startRecording = async () => {
+  // Start interview after permissions
+  const startInterview = async () => {
     try {
-      const result =
-        await AudioModule.requestRecordingPermissionsAsync();
+      let cameraGranted = cameraPermission?.granted;
+      let micGranted = micPermission?.granted;
 
-      if (!result.granted) {
-        alert("Microphone permission is required!");
+      if (!cameraGranted) {
+        const result = await requestCameraPermission();
+        cameraGranted = result.granted;
+      }
+
+      if (!micGranted) {
+        const result = await requestMicPermission();
+        micGranted = result.granted;
+      }
+
+      if (!cameraGranted || !micGranted) {
+        Alert.alert(
+          "Permission Required",
+          "Interview recording ke liye camera aur microphone permission zaroori hai."
+        );
         return;
       }
 
-      await setAudioModeAsync({
-        allowsRecording: true,
-        playsInSilentMode: true,
-      });
+      recordingStartedRef.current = false;
+      setInterviewStarted(true);
+    } catch (error) {
+      console.log("Permission Error:", error);
+      Alert.alert("Error", "Permissions nahi mil payi.");
+    }
+  };
 
-      await audioRecorder.prepareToRecordAsync();
-      audioRecorder.record();
+  // Camera ready hote hi recording start
+  const beginRecording = () => {
+    if (recordingStartedRef.current || !cameraRef.current) {
+      return;
+    }
+
+    recordingStartedRef.current = true;
+
+    try {
+      const recordingPromise = cameraRef.current.recordAsync();
+
+      recordingPromiseRef.current = recordingPromise;
 
       setIsRecording(true);
-      setMicOn(true);
-      setRecordedUri(null);
+
+      recordingPromise
+        .then((result) => {
+          if (result?.uri) {
+            setRecordingUri(result.uri);
+          }
+        })
+        .catch((error) => {
+          console.log("Camera Recording Error:", error);
+        });
+
+      // AI asks first question
+      setIsSpeaking(true);
+
+      Speech.speak(question, {
+        language: "en-US",
+        rate: 0.9,
+        pitch: interviewer === "female" ? 1.15 : 0.9,
+        onDone: () => setIsSpeaking(false),
+        onStopped: () => setIsSpeaking(false),
+        onError: () => setIsSpeaking(false),
+      });
     } catch (error) {
-      console.log("Recording Error:", error);
-      alert("Recording start nahi ho payi.");
+      console.log("Recording Start Error:", error);
+      setIsRecording(false);
+      Alert.alert("Error", "Recording start nahi ho payi.");
     }
   };
 
-  const stopRecording = async () => {
+  // Save recording and interview details
+  const saveInterview = async (uri: string) => {
     try {
-      await audioRecorder.stop();
+      const baseDirectory = FileSystem.documentDirectory;
 
-      setIsRecording(false);
-      setRecordedUri(audioRecorder.uri ?? null);
+      if (!baseDirectory) {
+        throw new Error("App storage unavailable");
+      }
 
-      await setAudioModeAsync({
-        allowsRecording: false,
-        playsInSilentMode: true,
+      const directory = `${baseDirectory}interviews/`;
+
+      const directoryInfo = await FileSystem.getInfoAsync(directory);
+
+      if (!directoryInfo.exists) {
+        await FileSystem.makeDirectoryAsync(directory, {
+          intermediates: true,
+        });
+      }
+
+      const interviewId = `interview_${Date.now()}`;
+      const savedVideoUri = `${directory}${interviewId}.mp4`;
+
+      await FileSystem.copyAsync({
+        from: uri,
+        to: savedVideoUri,
       });
 
-      alert("Your answer has been recorded!");
+      const historyFile = `${baseDirectory}interview-history.json`;
+
+      const historyInfo = await FileSystem.getInfoAsync(historyFile);
+
+      let history: any[] = [];
+
+      if (historyInfo.exists) {
+        const oldData = await FileSystem.readAsStringAsync(historyFile);
+        history = JSON.parse(oldData);
+      }
+
+      const interviewRecord = {
+        id: interviewId,
+        date: new Date().toISOString(),
+        jobRole,
+        experience,
+        difficulty,
+        duration,
+        interviewer,
+        question,
+        recordingUri: savedVideoUri,
+        status: "completed",
+      };
+
+      history.unshift(interviewRecord);
+
+      await FileSystem.writeAsStringAsync(
+        historyFile,
+        JSON.stringify(history, null, 2)
+      );
+
+      setRecordingUri(savedVideoUri);
+      console.log("SAVED VIDEO PATH:",savedVideoUri);
+      console.log("RECORDING SAVED SUCCESSFULLY");
+      
+
+      return true;
     } catch (error) {
-      console.log("Stop Recording Error:", error);
-      alert("Recording stop nahi ho payi.");
+      console.log("History Save Error:", error);
+      return false;
     }
   };
 
-  const toggleMicrophone = () => {
-    if (isRecording) {
-      stopRecording();
-    } else {
-      startRecording();
-    }
-  };
-
+  // End interview
   const endInterview = async () => {
+    if (isEnding) return;
+
+    setIsEnding(true);
     Speech.stop();
+    setIsSpeaking(false);
 
-    if (isRecording) {
-      await stopRecording();
+    try {
+      cameraRef.current?.stopRecording();
+
+      const recordingResult = recordingPromiseRef.current
+        ? await recordingPromiseRef.current
+        : undefined;
+
+      setIsRecording(false);
+
+      if (!recordingResult?.uri) {
+        Alert.alert(
+          "Recording Error",
+          "Recording file nahi mili. Interview history save nahi hui."
+        );
+        setInterviewStarted(false);
+        setIsEnding(false);
+        return;
+      }
+
+      const saved = await saveInterview(recordingResult.uri);
+
+      if (saved) {
+        Alert.alert(
+          "Interview Completed",
+          "Aapka interview aur recording automatically History file mein save ho gaya."
+        );
+      } else {
+        Alert.alert(
+          "Save Error",
+          "Recording save karne mein problem hui."
+        );
+      }
+
+      setInterviewStarted(false);
+    } catch (error) {
+      console.log("Interview End Error:", error);
+      Alert.alert("Error", "Interview end karne mein problem hui.");
+    } finally {
+      setIsEnding(false);
+      recordingStartedRef.current = false;
+      recordingPromiseRef.current = null;
     }
-
-    setCameraOn(false);
-    alert("Interview Ended");
   };
 
-  if (!permission) {
+  if (!cameraPermission || !micPermission) {
     return (
       <View style={styles.center}>
-        <Text>Loading Camera...</Text>
-      </View>
-    );
-  }
-
-  if (!permission.granted) {
-    return (
-      <View style={styles.center}>
-        <Text style={styles.permissionText}>
-          Camera permission is required for video interview.
-        </Text>
-
-        <TouchableOpacity
-          style={styles.permissionButton}
-          onPress={requestPermission}
-        >
-          <Text style={styles.buttonText}>Allow Camera</Text>
-        </TouchableOpacity>
+        <Text>Loading permissions...</Text>
       </View>
     );
   }
@@ -166,163 +280,110 @@ export default function InterviewScreen() {
       <ScrollView showsVerticalScrollIndicator={false}>
         <View style={styles.header}>
           <Text style={styles.headerTitle}>InterviewiQ</Text>
-          <Text style={styles.liveText}>● LIVE INTERVIEW</Text>
+
+          {interviewStarted && (
+            <Text style={styles.liveText}>● LIVE</Text>
+          )}
         </View>
 
-        {/* Interview Setup Details */}
-        <View style={styles.setupInfoCard}>
-          <Text style={styles.setupInfoTitle}>
-            INTERVIEW DETAILS
-          </Text>
+        {!interviewStarted ? (
+          <View style={styles.startCard}>
+            <Text style={styles.welcomeTitle}>
+              Ready for your interview?
+            </Text>
 
-          <Text style={styles.setupInfoText}>
-            Job Role: {jobRole}
-          </Text>
+            <Text style={styles.welcomeText}>
+              Your camera and microphone recording will start
+              automatically when you begin.
+            </Text>
 
-          <Text style={styles.setupInfoText}>
-            Experience: {experience}
-          </Text>
-
-          <Text style={styles.setupInfoText}>
-            Difficulty: {difficulty}
-          </Text>
-
-          <Text style={styles.setupInfoText}>
-            Duration: {duration}
-          </Text>
-
-          <Text style={styles.setupInfoText}>
-            AI Interviewer: {interviewerName}
-          </Text>
-        </View>
-
-        {/* Candidate Camera */}
-        <View style={styles.cameraContainer}>
-          {cameraOn ? (
-            <CameraView style={styles.camera} facing="front" />
-          ) : (
-            <View style={styles.cameraOff}>
-              <Text style={styles.cameraOffText}>Camera Off</Text>
+            <View style={styles.details}>
+              <Text style={styles.detailText}>Job Role: {jobRole}</Text>
+              <Text style={styles.detailText}>Experience: {experience}</Text>
+              <Text style={styles.detailText}>Difficulty: {difficulty}</Text>
+              <Text style={styles.detailText}>Duration: {duration}</Text>
+              <Text style={styles.detailText}>
+                Interviewer: {interviewerName}
+              </Text>
             </View>
-          )}
 
-          <View style={styles.cameraLabel}>
-            <Text style={styles.labelText}>You</Text>
+            <TouchableOpacity
+              style={styles.startButton}
+              onPress={startInterview}
+            >
+              <Text style={styles.buttonText}>▶ Start Interview</Text>
+            </TouchableOpacity>
           </View>
-        </View>
+        ) : (
+          <>
+            <View style={styles.videoCallContainer}>
+              <View style={styles.videoPanel}>
+                <Text style={styles.panelTitle}>AI Interviewer</Text>
 
-        {/* AI Interviewer */}
-        <View style={styles.interviewerCard}>
-          <View style={styles.avatar}>
-            <Text style={styles.avatarText}>
-              {interviewerEmoji}
-            </Text>
-          </View>
+                <View style={styles.videoContent}>
+                  <AIAvatar3D
+                    gender={interviewer === "female" ? "female" : "male"}
+                    isSpeaking={isSpeaking}
+                  />
+                </View>
 
-          <View style={styles.interviewerInfo}>
-            <Text style={styles.interviewerName}>
-              {interviewerName}
-            </Text>
-            <Text style={styles.interviewerStatus}>
-              3D AI Interviewer Preview
-            </Text>
-          </View>
+                <Text style={styles.panelName}>
+                  {interviewerName}
+                </Text>
 
-          <Text style={styles.soundIcon}>🔊</Text>
-        </View>
+                <Text style={styles.panelStatus}>
+                  {isSpeaking ? "Speaking..." : "Listening..."}
+                </Text>
+              </View>
 
-        {/* Question */}
-        <View style={styles.questionCard}>
-          <Text style={styles.questionHeading}>
-            INTERVIEW QUESTION
-          </Text>
+              <View style={styles.videoPanel}>
+                <Text style={styles.panelTitle}>Candidate</Text>
 
-          <Text style={styles.questionText}>{question}</Text>
+                <View style={styles.videoContent}>
+                  <CameraView
+                    ref={cameraRef}
+                    style={styles.camera}
+                    facing="front"
+                    mode="video"
+                    onCameraReady={beginRecording}
+                  />
+                </View>
 
-          <TouchableOpacity
-            style={styles.speakButton}
-            onPress={speakQuestion}
-          >
-            <Text style={styles.buttonText}>
-              🔊 Hear Question
-            </Text>
-          </TouchableOpacity>
-        </View>
+                <Text style={styles.panelName}>You</Text>
 
-        {/* Candidate Answer Recording */}
-        <View style={styles.recordingCard}>
-          <Text style={styles.recordingHeading}>
-            YOUR ANSWER
-          </Text>
+                <Text style={styles.panelStatus}>
+                  {isRecording ? "🔴 Recording..." : "Connecting..."}
+                </Text>
+              </View>
+            </View>
 
-          <Text style={styles.recordingStatus}>
-            {isRecording
-              ? "🔴 Recording your answer..."
-              : recordedUri
-              ? "✅ Recording saved successfully"
-              : "Tap below and speak your answer"}
-          </Text>
+            <View style={styles.questionCard}>
+              <Text style={styles.questionHeading}>
+                INTERVIEW QUESTION
+              </Text>
 
-          <TouchableOpacity
-            style={[
-              styles.recordButton,
-              isRecording && styles.stopButton,
-            ]}
-            onPress={toggleMicrophone}
-          >
-            <Text style={styles.buttonText}>
-              {isRecording
-                ? "⏹ Stop Recording"
-                : "🎙️ Start Recording"}
-            </Text>
-          </TouchableOpacity>
+              <Text style={styles.questionText}>{question}</Text>
+            </View>
 
-          {recordedUri && (
-            <Text style={styles.savedText}>
-              Your audio is saved locally for now.
-            </Text>
-          )}
-        </View>
+            <View style={styles.recordingCard}>
+              <Text style={styles.recordingStatus}>
+                {isRecording
+                  ? "🔴 Your interview is being recorded automatically."
+                  : "Preparing recording..."}
+              </Text>
+            </View>
 
-        {/* Interview Controls */}
-        <View style={styles.controls}>
-          <TouchableOpacity
-            style={[
-              styles.controlButton,
-              !micOn && styles.controlOff,
-            ]}
-            onPress={() => {
-              if (!isRecording) {
-                setMicOn(!micOn);
-              }
-            }}
-          >
-            <Text style={styles.controlEmoji}>
-              {micOn ? "🎙️" : "🔇"}
-            </Text>
-            <Text style={styles.controlLabel}>Mic</Text>
-          </TouchableOpacity>
-
-          <TouchableOpacity
-            style={[
-              styles.controlButton,
-              !cameraOn && styles.controlOff,
-            ]}
-            onPress={() => setCameraOn(!cameraOn)}
-          >
-            <Text style={styles.controlEmoji}>
-              {cameraOn ? "📹" : "🚫"}
-            </Text>
-            <Text style={styles.controlLabel}>Camera</Text>
-          </TouchableOpacity>
-
-          <TouchableOpacity
-            style={styles.endButton}
-            onPress={endInterview}
-          >
-            <Text style={styles.endButtonText}>End Call</Text>
-          </TouchableOpacity>
-        </View>
+            <TouchableOpacity
+              style={styles.endButton}
+              onPress={endInterview}
+              disabled={isEnding}
+            >
+              <Text style={styles.buttonText}>
+                {isEnding ? "Saving Interview..." : "■ End Interview"}
+              </Text>
+            </TouchableOpacity>
+          </>
+        )}
       </ScrollView>
     </SafeAreaView>
   );
@@ -332,34 +393,20 @@ const styles = StyleSheet.create({
   container: {
     flex: 1,
     backgroundColor: "#F1F5F9",
-    padding: 16,
+    padding: 12,
   },
 
   center: {
     flex: 1,
     justifyContent: "center",
     alignItems: "center",
-    padding: 25,
-  },
-
-  permissionText: {
-    fontSize: 16,
-    textAlign: "center",
-    marginBottom: 20,
-  },
-
-  permissionButton: {
-    backgroundColor: "#2563EB",
-    padding: 15,
-    borderRadius: 12,
   },
 
   header: {
     flexDirection: "row",
     justifyContent: "space-between",
     alignItems: "center",
-    marginBottom: 18,
-    marginTop: 10,
+    marginVertical: 15,
   },
 
   headerTitle: {
@@ -371,220 +418,143 @@ const styles = StyleSheet.create({
   liveText: {
     color: "#DC2626",
     fontWeight: "bold",
-    fontSize: 12,
   },
 
-  setupInfoCard: {
-    backgroundColor: "#DBEAFE",
-    padding: 14,
-    borderRadius: 12,
-    marginBottom: 15,
+  startCard: {
+    backgroundColor: "#FFFFFF",
+    padding: 22,
+    borderRadius: 18,
+    marginTop: 35,
   },
 
-  setupInfoTitle: {
-    color: "#1D4ED8",
-    fontSize: 12,
+  welcomeTitle: {
+    fontSize: 22,
     fontWeight: "bold",
-    marginBottom: 8,
+    color: "#1E293B",
+    textAlign: "center",
   },
 
-  setupInfoText: {
+  welcomeText: {
+    fontSize: 14,
+    color: "#64748B",
+    textAlign: "center",
+    marginTop: 12,
+    lineHeight: 22,
+  },
+
+  details: {
+    backgroundColor: "#EFF6FF",
+    padding: 15,
+    borderRadius: 12,
+    marginTop: 22,
+  },
+
+  detailText: {
     color: "#1E293B",
     fontSize: 13,
-    marginTop: 4,
+    marginVertical: 4,
   },
 
-  cameraContainer: {
-    height: 270,
+  startButton: {
+    backgroundColor: "#2563EB",
+    padding: 17,
+    borderRadius: 12,
+    alignItems: "center",
+    marginTop: 25,
+  },
+
+  videoCallContainer: {
+    flexDirection: "row",
+    gap: 10,
+  },
+
+  videoPanel: {
+    flex: 1,
     backgroundColor: "#0F172A",
-    borderRadius: 18,
+    borderRadius: 15,
     overflow: "hidden",
+    paddingBottom: 10,
+  },
+
+  panelTitle: {
+    color: "#FFFFFF",
+    textAlign: "center",
+    fontWeight: "bold",
+    padding: 10,
+    fontSize: 12,
+  },
+
+  videoContent: {
+    width: "100%",
+    height: 230,
+    overflow: "hidden",
+    backgroundColor: "#172554",
   },
 
   camera: {
     flex: 1,
   },
 
-  cameraOff: {
-    flex: 1,
-    justifyContent: "center",
-    alignItems: "center",
-  },
-
-  cameraOffText: {
+  panelName: {
     color: "#FFFFFF",
-    fontSize: 18,
-  },
-
-  cameraLabel: {
-    position: "absolute",
-    bottom: 12,
-    left: 12,
-    backgroundColor: "#00000099",
-    paddingHorizontal: 14,
-    paddingVertical: 6,
-    borderRadius: 8,
-  },
-
-  labelText: {
-    color: "#FFFFFF",
+    textAlign: "center",
     fontWeight: "bold",
-  },
-
-  interviewerCard: {
-    flexDirection: "row",
-    alignItems: "center",
-    backgroundColor: "#FFFFFF",
-    padding: 15,
-    borderRadius: 15,
-    marginTop: 16,
-  },
-
-  avatar: {
-    width: 55,
-    height: 55,
-    borderRadius: 28,
-    backgroundColor: "#2563EB",
-    justifyContent: "center",
-    alignItems: "center",
-  },
-
-  avatarText: {
-    fontSize: 30,
-  },
-
-  interviewerInfo: {
-    flex: 1,
-    marginLeft: 12,
-  },
-
-  interviewerName: {
-    fontSize: 16,
-    fontWeight: "bold",
-    color: "#1E293B",
-  },
-
-  interviewerStatus: {
-    color: "#64748B",
-    marginTop: 4,
+    marginTop: 8,
     fontSize: 12,
   },
 
-  soundIcon: {
-    fontSize: 22,
+  panelStatus: {
+    color: "#94A3B8",
+    textAlign: "center",
+    marginTop: 4,
+    fontSize: 10,
   },
 
   questionCard: {
     backgroundColor: "#FFFFFF",
-    padding: 18,
+    padding: 16,
     borderRadius: 15,
     marginTop: 16,
   },
 
   questionHeading: {
-    fontSize: 11,
-    fontWeight: "bold",
     color: "#2563EB",
-    letterSpacing: 1,
+    fontWeight: "bold",
+    fontSize: 12,
   },
 
   questionText: {
-    fontSize: 17,
-    fontWeight: "600",
     color: "#1E293B",
-    lineHeight: 25,
-    marginTop: 12,
-  },
-
-  speakButton: {
-    backgroundColor: "#2563EB",
-    padding: 13,
-    borderRadius: 10,
-    alignItems: "center",
-    marginTop: 18,
+    fontSize: 16,
+    marginTop: 10,
+    lineHeight: 24,
   },
 
   recordingCard: {
     backgroundColor: "#FFFFFF",
-    padding: 18,
-    borderRadius: 15,
-    marginTop: 16,
-  },
-
-  recordingHeading: {
-    fontSize: 12,
-    fontWeight: "bold",
-    color: "#2563EB",
+    padding: 15,
+    borderRadius: 12,
+    marginTop: 15,
   },
 
   recordingStatus: {
-    fontSize: 14,
     color: "#334155",
-    marginTop: 12,
-  },
-
-  recordButton: {
-    backgroundColor: "#16A34A",
-    padding: 14,
-    borderRadius: 10,
-    alignItems: "center",
-    marginTop: 16,
-  },
-
-  stopButton: {
-    backgroundColor: "#DC2626",
-  },
-
-  savedText: {
-    fontSize: 12,
-    color: "#16A34A",
-    marginTop: 12,
-  },
-
-  controls: {
-    flexDirection: "row",
-    justifyContent: "space-around",
-    alignItems: "center",
-    marginTop: 25,
-    marginBottom: 25,
-  },
-
-  controlButton: {
-    backgroundColor: "#FFFFFF",
-    padding: 13,
-    borderRadius: 13,
-    alignItems: "center",
-    minWidth: 75,
-  },
-
-  controlOff: {
-    backgroundColor: "#FEE2E2",
-  },
-
-  controlEmoji: {
-    fontSize: 23,
-  },
-
-  controlLabel: {
-    fontSize: 11,
-    color: "#334155",
-    marginTop: 5,
+    fontSize: 13,
+    textAlign: "center",
   },
 
   endButton: {
     backgroundColor: "#DC2626",
-    paddingVertical: 17,
-    paddingHorizontal: 20,
-    borderRadius: 13,
-  },
-
-  endButtonText: {
-    color: "#FFFFFF",
-    fontWeight: "bold",
+    padding: 17,
+    borderRadius: 12,
+    alignItems: "center",
+    marginTop: 20,
+    marginBottom: 25,
   },
 
   buttonText: {
     color: "#FFFFFF",
     fontWeight: "bold",
+    fontSize: 15,
   },
 });

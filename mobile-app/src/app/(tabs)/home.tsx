@@ -37,9 +37,10 @@ export default function HomeScreen() {
 
       <Text style={styles.sectionTitle}>Start Your Preparation</Text>
 
-      <TouchableOpacity 
-      style={styles.mainCard}
-      onPress={()=> router.push("/interview" as any)}>
+      <TouchableOpacity
+        style={styles.mainCard}
+        onPress={() => router.push("/interview" as any)}
+      >
         <Text style={styles.cardEmoji}>🎯</Text>
         <Text style={styles.mainCardTitle}>AI Mock Interview</Text>
         <Text style={styles.mainCardText}>
@@ -47,6 +48,27 @@ export default function HomeScreen() {
         </Text>
         <Text style={styles.startText}>Start Interview →</Text>
       </TouchableOpacity>
+
+      {/* Interview History Card */}
+      <TouchableOpacity
+        style={styles.historyCard}
+        onPress={() => router.push("/interview/history" as any)}
+      >
+        <View style={styles.historyIcon}>
+          <Text style={{ fontSize: 27 }}>📋</Text>
+        </View>
+
+        <View style={styles.historyContent}>
+          <Text style={styles.historyTitle}>Interview History</Text>
+          <Text style={styles.historyText}>
+            View your previous interviews and watch recordings.
+          </Text>
+        </View>
+
+        <Text style={styles.historyArrow}>→</Text>
+      </TouchableOpacity>
+
+      <Text style={styles.sectionTitle}>More Features</Text>
 
       <View style={styles.grid}>
         <TouchableOpacity style={styles.featureCard}>
@@ -171,7 +193,7 @@ const styles = StyleSheet.create({
     backgroundColor: "#2563EB",
     padding: 22,
     borderRadius: 18,
-    marginBottom: 22,
+    marginBottom: 16,
   },
   cardEmoji: {
     fontSize: 30,
@@ -191,6 +213,43 @@ const styles = StyleSheet.create({
     color: "#FFFFFF",
     fontWeight: "bold",
     marginTop: 18,
+  },
+  historyCard: {
+    flexDirection: "row",
+    alignItems: "center",
+    backgroundColor: "#FFFFFF",
+    padding: 17,
+    borderRadius: 18,
+    marginBottom: 28,
+    elevation: 2,
+  },
+  historyIcon: {
+    width: 52,
+    height: 52,
+    borderRadius: 14,
+    backgroundColor: "#EFF6FF",
+    justifyContent: "center",
+    alignItems: "center",
+  },
+  historyContent: {
+    flex: 1,
+    marginLeft: 14,
+  },
+  historyTitle: {
+    fontSize: 16,
+    fontWeight: "bold",
+    color: "#1E293B",
+  },
+  historyText: {
+    fontSize: 12,
+    color: "#64748B",
+    marginTop: 5,
+    lineHeight: 18,
+  },
+  historyArrow: {
+    fontSize: 24,
+    color: "#2563EB",
+    marginLeft: 8,
   },
   grid: {
     flexDirection: "row",
