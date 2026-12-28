@@ -11,26 +11,35 @@ import {
   ActivityIndicator,
 } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
-import { router } from "expo-router";
+import { router, useLocalSearchParams } from "expo-router";
+import axios from "axios";
+import API from "@/services/api";
 
 export default function ResetPasswordScreen() {
+  const { email, otp } = useLocalSearchParams<{
+    email: string;
+    otp: string;
+  }>();
+
   const [password, setPassword] = useState("");
   const [confirmPassword, setConfirmPassword] = useState("");
   const [showPassword, setShowPassword] = useState(false);
   const [showConfirmPassword, setShowConfirmPassword] = useState(false);
   const [loading, setLoading] = useState(false);
 
-  const handleResetPassword = () => {
+  const handleResetPassword = async () => {
+    if (!email || !otp) {
+      Alert.alert("Error", "Email or OTP is missing. Please restart password recovery.");
+      return;
+    }
+
     if (!password || !confirmPassword) {
       Alert.alert("Missing Fields", "Please enter both password fields.");
       return;
     }
 
     if (password.length < 6) {
-      Alert.alert(
-        "Weak Password",
-        "Password must contain at least 6 characters."
-      );
+      Alert.alert("Weak Password", "Password must contain at least 6 characters.");
       return;
     }
 
@@ -39,14 +48,18 @@ export default function ResetPasswordScreen() {
       return;
     }
 
-    setLoading(true);
+    try {
+      setLoading(true);
 
-    // Reset password API will be connected next.
-    setTimeout(() => {
-      setLoading(false);
+      const response = await API.post("/auth/reset-password", {
+        email,
+        otp,
+        newPassword: password,
+      });
+
       Alert.alert(
-        "Reset Password UI Ready",
-        "Password reset API integration will be added next.",
+        "Password Reset Successful",
+        response.data.message || "Your password has been updated successfully.",
         [
           {
             text: "Go to Login",
@@ -54,7 +67,19 @@ export default function ResetPasswordScreen() {
           },
         ]
       );
-    }, 800);
+    } catch (error) {
+      let message = "Unable to reset password. Please try again.";
+
+      if (axios.isAxiosError(error)) {
+        message =
+          error.response?.data?.message ||
+          "Unable to connect to server. Please check your connection.";
+      }
+
+      Alert.alert("Reset Failed", message);
+    } finally {
+      setLoading(false);
+    }
   };
 
   return (
@@ -93,6 +118,7 @@ export default function ResetPasswordScreen() {
                 secureTextEntry={!showPassword}
                 value={password}
                 onChangeText={setPassword}
+                autoCapitalize="none"
               />
               <TouchableOpacity
                 onPress={() => setShowPassword(!showPassword)}
@@ -115,6 +141,7 @@ export default function ResetPasswordScreen() {
                 secureTextEntry={!showConfirmPassword}
                 value={confirmPassword}
                 onChangeText={setConfirmPassword}
+                autoCapitalize="none"
               />
               <TouchableOpacity
                 onPress={() =>
@@ -132,7 +159,10 @@ export default function ResetPasswordScreen() {
             </Text>
 
             <TouchableOpacity
-              style={styles.resetButton}
+              style={[
+                styles.resetButton,
+                loading && styles.buttonDisabled,
+              ]}
               onPress={handleResetPassword}
               disabled={loading}
               activeOpacity={0.8}
@@ -258,6 +288,9 @@ const styles = StyleSheet.create({
     borderRadius: 11,
     alignItems: "center",
     justifyContent: "center",
+  },
+  buttonDisabled: {
+    opacity: 0.7,
   },
   buttonText: {
     color: "#FFFFFF",

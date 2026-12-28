@@ -13,32 +13,60 @@ import {
 } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { router } from "expo-router";
+import axios from "axios";
+import API from "@/services/api";
 
 export default function ForgotPasswordScreen() {
   const [email, setEmail] = useState("");
   const [loading, setLoading] = useState(false);
 
-  const handleSendOTP = () => {
-    if (!email.trim()) {
+  const handleSendOTP = async () => {
+    const normalizedEmail = email.trim().toLowerCase();
+
+    if (!normalizedEmail) {
       Alert.alert("Email Required", "Please enter your registered email.");
       return;
     }
 
-    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.trim())) {
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(normalizedEmail)) {
       Alert.alert("Invalid Email", "Please enter a valid email address.");
       return;
     }
 
-    setLoading(true);
+    try {
+      setLoading(true);
 
-    // Backend OTP API will be connected in the next step.
-    setTimeout(() => {
-      setLoading(false);
+      const response = await API.post("/auth/forgot-password", {
+        email: normalizedEmail,
+      });
+
       Alert.alert(
-        "Forgot Password UI Ready",
-        "Email OTP API integration will be added next."
+        "OTP Request Successful",
+        response.data.message || "Please check your email for the OTP.",
+        [
+          {
+            text: "Continue",
+            onPress: () =>
+              router.push({
+                pathname: "/(auth)/verify-otp",
+                params: { email: normalizedEmail },
+              }),
+          },
+        ]
       );
-    }, 800);
+    } catch (error) {
+      let message = "Unable to send OTP. Please try again.";
+
+      if (axios.isAxiosError(error)) {
+        message =
+          error.response?.data?.message ||
+          "Unable to connect to server. Please check your connection.";
+      }
+
+      Alert.alert("OTP Failed", message);
+    } finally {
+      setLoading(false);
+    }
   };
 
   return (
@@ -87,10 +115,7 @@ export default function ForgotPasswordScreen() {
             />
 
             <TouchableOpacity
-              style={[
-                styles.button,
-                loading && styles.buttonDisabled,
-              ]}
+              style={[styles.button, loading && styles.buttonDisabled]}
               onPress={handleSendOTP}
               disabled={loading}
               activeOpacity={0.8}

@@ -11,35 +11,94 @@ import {
   ActivityIndicator,
 } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
-import { router } from "expo-router";
+import { router, useLocalSearchParams } from "expo-router";
+import axios from "axios";
+import API from "@/services/api";
 
 export default function VerifyOTPScreen() {
+  const { email } = useLocalSearchParams<{ email: string }>();
+
   const [otp, setOtp] = useState("");
   const [loading, setLoading] = useState(false);
+  const [resending, setResending] = useState(false);
 
-  const handleVerify = () => {
+  const handleVerify = async () => {
+    Alert.alert("Button Working","Verify OTP button is responding.");
+    if (!email) {
+      Alert.alert("Error", "Email address is missing. Please try again.");
+      return;
+    }
+
     if (!/^[0-9]{6}$/.test(otp)) {
       Alert.alert("Invalid OTP", "Please enter a valid 6-digit OTP.");
       return;
     }
 
-    setLoading(true);
+    try {
+      setLoading(true);
 
-    // OTP verification API will be connected next.
-    setTimeout(() => {
+      await API.post("/auth/verify-reset-otp", {
+        email,
+        otp,
+      });
+
+      Alert.alert("OTP Verified", "Your OTP has been verified successfully.", [
+        {
+          text: "Continue",
+          onPress: () =>
+            router.replace({
+              pathname: "/(auth)/reset-password",
+              params: { email, otp },
+            }),
+        },
+      ]);
+    } catch (error) {
+      let message = "OTP verification failed. Please try again.";
+
+      if (axios.isAxiosError(error)) {
+        message =
+          error.response?.data?.message ||
+          "Unable to connect to server.";
+      }
+
+      Alert.alert("Verification Failed", message);
+    } finally {
       setLoading(false);
-      Alert.alert(
-        "OTP UI Ready",
-        "OTP verification API integration will be added next."
-      );
-    }, 800);
+    }
   };
 
-  const handleResend = () => {
-    Alert.alert(
-      "Resend OTP",
-      "Resend OTP API integration will be added next."
-    );
+  const handleResend = async () => {
+    if (!email) {
+      Alert.alert("Error", "Email address is missing.");
+      return;
+    }
+
+    try {
+      setResending(true);
+
+      const response = await API.post("/auth/forgot-password", {
+        email,
+      });
+
+      setOtp("");
+
+      Alert.alert(
+        "OTP Sent",
+        response.data.message || "A new OTP has been sent to your email."
+      );
+    } catch (error) {
+      let message = "Unable to resend OTP.";
+
+      if (axios.isAxiosError(error)) {
+        message =
+          error.response?.data?.message ||
+          "Unable to connect to server.";
+      }
+
+      Alert.alert("Resend Failed", message);
+    } finally {
+      setResending(false);
+    }
   };
 
   return (
@@ -84,9 +143,12 @@ export default function VerifyOTPScreen() {
             />
 
             <TouchableOpacity
-              style={styles.verifyButton}
+              style={[
+                styles.verifyButton,
+                loading && styles.buttonDisabled,
+              ]}
               onPress={handleVerify}
-              disabled={loading}
+              disabled={loading || resending}
               activeOpacity={0.8}
             >
               {loading ? (
@@ -99,10 +161,15 @@ export default function VerifyOTPScreen() {
             <TouchableOpacity
               style={styles.resendButton}
               onPress={handleResend}
+              disabled={loading || resending}
             >
-              <Text style={styles.resendText}>
-                Didn't receive OTP? Resend OTP
-              </Text>
+              {resending ? (
+                <ActivityIndicator color="#2563EB" />
+              ) : (
+                <Text style={styles.resendText}>
+                  Didn't receive OTP? Resend OTP
+                </Text>
+              )}
             </TouchableOpacity>
           </View>
 
@@ -202,6 +269,9 @@ const styles = StyleSheet.create({
     borderRadius: 11,
     alignItems: "center",
     justifyContent: "center",
+  },
+  buttonDisabled: {
+    opacity: 0.7,
   },
   buttonText: {
     color: "#FFFFFF",
