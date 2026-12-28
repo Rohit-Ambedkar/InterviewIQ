@@ -22,6 +22,17 @@ const userSchema = new mongoose.Schema(
       minlength: 6,
     },
 
+    // Forgot Password OTP fields
+    passwordResetOTPHash: {
+      type: String,
+      default: "",
+    },
+
+    passwordResetOTPExpires: {
+      type: Date,
+      default: null,
+    },
+
     phone: {
       type: String,
       default: "",
